@@ -11,7 +11,15 @@
 
 规范见 [DESIGN.md](DESIGN.md)，交接与后续工作见 [HANDOFF.md](HANDOFF.md)。
 
-## 一键安装服务端（Linux + systemd）
+## 一键管理脚本（推荐）
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/qaz69s/bash/tidal/tidal.sh)
+```
+
+中文菜单：安装 / 卸载 / 启停 / 修改配置 / 分享链接 / 日志 / 更新内核，装好后输入 `tidal` 再次打开。
+
+## 非交互安装（Linux + systemd）
 
 ```bash
 # 有域名（域名先解析到服务器，TCP/UDP 443 放行）
