@@ -1,6 +1,8 @@
 # Tidal 交接文档（给后续开发者 / AI）
 
 当前版本：v0.6（协议正式命名 Tidal；原代号 AQ）
+- 仓库：https://github.com/qaz69s/Tidal 。v0.6.0 Release 由 Actions 构建（test 任务在 ubuntu amd64 上跑 vet + 全部测试 + proto/fec -race，全部通过；10 个平台包 + SHA256SUMS）。
+- Release 二进制实测（linux-arm64，本机回环）：-version 输出 v0.6.0；SHA256 校验通过；tidal:// + pin 下载 200 MB：QUIC 269 MB/s、TCP 通道 675 MB/s；auto 模式 QUIC 端口不通时 4 秒后切 TCP，下载成功；UDP 500B×2000 QUIC/TCP 均 2000/2000，自适应 FEC 1200B×2000 全到，3000B 分片 500/500；错误密码被拒；curl 直连端口得到回落站点 200。
 - v0.6：内置 ACME（-acme，TLS-ALPN-01，已对 Let's Encrypt staging 实测到 CA 正确响应）、自签证书持久化 + pin、tidal:// 链接、-password-file、-version、一键安装脚本、GitHub Actions、图标 assets/。冒烟：pin 重启不变、QUIC/TCP 用 tidal:// + pin 取页 200、错误 pin 被拒。
 - v0.5：服务端在认证回复的填充里下发 PaddingScheme（"TPS1" 标记，旧客户端兼容）；自适应 FEC 前 5 次报告间隔 100 ms。测试：TestSchemePush（往返、旧客户端可跳过、普通填充无 scheme、超大 stop 拒绝）、TestPaddingSchemePush（QUIC/TCP 都在首次连接后换成服务端 scheme）；e2e 10% 双向丢包自适应 0.974→0.992；20% 丢包固定 30% 0.915 vs 自适应 0.990。
 - 改名只改了模块名（module tidal）、二进制（tidal-server / tidal-client）、日志前缀和文档；认证 label 仍是 `AQ-AUTH-v1`，线上格式与 AQ v0.4 完全一致，可以互通。
