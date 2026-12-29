@@ -1,0 +1,81 @@
+// Package fec implements random linear network coding over GF(2^8).
+package fec
+
+var (
+	expTab [512]byte
+	logTab [256]byte
+	mulTab [256][256]byte // mulTab[c][x] = c*x
+)
+
+func init() {
+	x := 1
+	for i := 0; i < 255; i++ {
+		expTab[i] = byte(x)
+		logTab[x] = byte(i)
+		x <<= 1
+		if x&0x100 != 0 {
+			x ^= 0x11D
+		}
+	}
+	for i := 255; i < 512; i++ {
+		expTab[i] = expTab[i-255]
+	}
+	for c := 1; c < 256; c++ {
+		for x := 1; x < 256; x++ {
+			mulTab[c][x] = expTab[int(logTab[c])+int(logTab[x])]
+		}
+	}
+}
+
+func gfMul(a, b byte) byte {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	return expTab[int(logTab[a])+int(logTab[b])]
+}
+
+func gfInv(a byte) byte {
+	if a == 0 {
+		panic("gf: inverse of zero")
+	}
+	return expTab[255-int(logTab[a])]
+}
+
+// mulAddSlice: dst[i] ^= c*src[i]  (len(dst) >= len(src))
+func mulAddSlice(dst, src []byte, c byte) {
+	if c == 0 {
+		return
+	}
+	dst = dst[:len(src)]
+	if c == 1 {
+		xorSlice(dst, src)
+		return
+	}
+	t := &mulTab[c]
+	i := 0
+	for ; i+8 <= len(src); i += 8 {
+		d := dst[i : i+8 : i+8]
+		s := src[i : i+8 : i+8]
+		d[0] ^= t[s[0]]
+		d[1] ^= t[s[1]]
+		d[2] ^= t[s[2]]
+		d[3] ^= t[s[3]]
+		d[4] ^= t[s[4]]
+		d[5] ^= t[s[5]]
+		d[6] ^= t[s[6]]
+		d[7] ^= t[s[7]]
+	}
+	for ; i < len(src); i++ {
+		dst[i] ^= t[src[i]]
+	}
+}
+
+func mulSlice(dst []byte, c byte) {
+	if c == 1 {
+		return
+	}
+	t := &mulTab[c]
+	for i, s := range dst {
+		dst[i] = t[s]
+	}
+}

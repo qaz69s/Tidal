@@ -1,0 +1,6 @@
+dist/
+*.pem
+*.key
+/tidal-server
+/tidal-client
+*.exe
