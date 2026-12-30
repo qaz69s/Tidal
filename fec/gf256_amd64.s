@@ -2,6 +2,12 @@
 
 #include "textflag.h"
 
+DATA nibmask<>+0(SB)/8, $0x0f0f0f0f0f0f0f0f
+DATA nibmask<>+8(SB)/8, $0x0f0f0f0f0f0f0f0f
+DATA nibmask<>+16(SB)/8, $0x0f0f0f0f0f0f0f0f
+DATA nibmask<>+24(SB)/8, $0x0f0f0f0f0f0f0f0f
+GLOBL nibmask<>(SB), RODATA|NOPTR, $32
+
 // Split-nibble GF(2^8) multiply: c*x = lo[x&15] ^ hi[x>>4], 16 lanes per
 // PSHUFB. Arguments: lo, hi *[16]byte; dst, src []byte; n int.
 
@@ -13,9 +19,7 @@
 	MOVQ n+64(FP), CX \
 	VBROADCASTI128 (AX), Y0 \
 	VBROADCASTI128 (BX), Y1 \
-	MOVQ $15, DX \
-	MOVQ DX, X2 \
-	VPBROADCASTB X2, Y2
+	VMOVDQU nibmask<>(SB), Y2
 
 // Y3 <- c*Y3 (clobbers Y5, Y6)
 #define AVX2_MUL(in, t) \
@@ -98,9 +102,7 @@ mdone:
 	SHRQ $4, CX \
 	MOVOU (AX), X0 \
 	MOVOU (BX), X1 \
-	MOVQ $0x0f0f0f0f0f0f0f0f, DX \
-	MOVQ DX, X2 \
-	PUNPCKLQDQ X2, X2
+	MOVOU nibmask<>(SB), X2
 
 // X3 <- c*X3 (clobbers X5, X6)
 #define SSSE3_MUL \

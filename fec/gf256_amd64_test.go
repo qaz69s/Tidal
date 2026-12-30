@@ -21,3 +21,13 @@ func TestSSSE3Path(t *testing.T) {
 	defer func() { useAVX2 = a }()
 	checkKernels(t)
 }
+
+func BenchmarkMulAddSliceSSSE3(b *testing.B) {
+	if !useSSSE3 {
+		b.Skip("no SSSE3")
+	}
+	a := useAVX2
+	useAVX2 = false
+	defer func() { useAVX2 = a }()
+	BenchmarkMulAddSlice(b)
+}
