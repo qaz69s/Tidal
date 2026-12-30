@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/quic-go/quic-go"
+	"github.com/olicesx/quic-go"
 	utls "github.com/refraction-networking/utls"
 	"github.com/xtaci/smux"
 
@@ -40,7 +40,12 @@ type ClientConfig struct {
 	QUICTimeout time.Duration // auto mode: QUIC handshake budget before falling back (default 4s)
 	RetryQUIC   time.Duration // auto mode: how long to stay on TCP before trying QUIC again (default 5m)
 	Loss        *LossHook     // tests
-	Logf        func(string, ...any)
+	// CC is the congestion control for what this client sends (uploads):
+	// bbr (default), cubic, or brutal:MBPS (fixed send rate in Mbit/s).
+	CC string
+	// testPacketConn, when set, carries QUIC instead of a real UDP socket (tests).
+	testPacketConn func() net.PacketConn
+	Logf           func(string, ...any)
 }
 
 type Client struct {
@@ -108,6 +113,9 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	}
 	if cfg.Mode != ModeAuto && cfg.Mode != ModeQUIC && cfg.Mode != ModeTCP {
 		return nil, errors.New("tidal: mode must be auto, quic or tcp")
+	}
+	if err := checkCC(cfg.CC); err != nil {
+		return nil, err
 	}
 	if cfg.Fingerprint == "" {
 		cfg.Fingerprint = "chrome"
@@ -227,10 +235,21 @@ func (c *Client) authOn(rw io.ReadWriter) error {
 func (c *Client) PaddingScheme() *proto.PaddingScheme { return c.scheme.Load() }
 
 func (c *Client) dialQUIC(ctx context.Context) (tconn, error) {
-	qc, err := quic.DialAddr(ctx, c.cfg.Server, c.qtls, quicConfig())
+	var qc quic.Connection
+	var err error
+	if c.cfg.testPacketConn != nil {
+		ra, rerr := net.ResolveUDPAddr("udp", c.cfg.Server)
+		if rerr != nil {
+			return nil, rerr
+		}
+		qc, err = (&quic.Transport{Conn: c.cfg.testPacketConn()}).Dial(ctx, ra, c.qtls, quicConfig())
+	} else {
+		qc, err = quic.DialAddr(ctx, c.cfg.Server, c.qtls, quicConfig())
+	}
 	if err != nil {
 		return nil, err
 	}
+	applyCC(qc, c.cfg.CC)
 	st, err := qc.OpenStreamSync(ctx)
 	if err != nil {
 		qc.CloseWithError(ErrCodeNoError, "")

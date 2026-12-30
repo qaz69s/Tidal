@@ -157,6 +157,11 @@ TCP → TLS 1.3 (服务端只选 http/1.1；客户端用 uTLS 模拟 Chrome/Fire
 - `scripts/install.sh`：一键安装（下载 Release、systemd、sysctl UDP 缓冲、打印 tidal:// 链接）。
 - `.github/workflows/build.yml`：push/PR 跑 vet+test（proto/fec 再跑 -race），打 v* 标签发布 10 个平台的二进制和 SHA256SUMS。
 
+## 6.10 拥塞控制 (v0.7)
+- 每端只决定自己发送方向：服务端 `-cc`（下行），客户端 `-cc`（上行）。
+- `bbr`（默认）：按测得的瓶颈带宽和最小 RTT 发送，随机丢包不降速。`cubic`：quic-go 原生。`brutal:Mbps`：固定速率，按 ACK 率补偿丢包，适合已知带宽、丢包严重的线路，设太高会挤占他人。
+- 实现来自 Hysteria v2.6.0（MIT），需要可替换拥塞控制的 quic-go fork（olicesx/quic-go）。
+
 ## 7. 代码结构
 
 ```

@@ -54,6 +54,7 @@ func main() {
 	ad := flag.Bool("fec-adaptive", false, "FEC: adapt repair % to measured loss (server must be v0.4+; a v0.3 server would use 100%)")
 	fl := flag.Int("fec-flush", int(proto.DefaultFEC.Flush/time.Millisecond), "FEC: block flush ms")
 	padding := flag.String("padding", "", "initial padding scheme file (the server pushes its own on connect)")
+	cc := flag.String("cc", "bbr", "congestion control for uploads: bbr | cubic | brutal:MBPS")
 	maxdg := flag.Int("maxdg", tunnel.DefaultMaxDG, "max QUIC datagram size")
 	flag.Parse()
 	startPprof()
@@ -95,7 +96,7 @@ func main() {
 		ps = string(b)
 	}
 	cli, err := tunnel.NewClient(tunnel.ClientConfig{Server: *server, ServerTCP: *serverTCP, Mode: *mode, Fingerprint: *fp, SNI: *sni, Password: *password, TLS: tc, Padding: ps,
-		FEC: proto.FECConfig{KMax: *k, RepairPct: *r, Adaptive: *ad, Flush: time.Duration(*fl) * time.Millisecond}, MaxDG: *maxdg})
+		FEC: proto.FECConfig{KMax: *k, RepairPct: *r, Adaptive: *ad, Flush: time.Duration(*fl) * time.Millisecond}, MaxDG: *maxdg, CC: *cc})
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -1,6 +1,8 @@
 # Tidal 交接文档（给后续开发者 / AI）
 
-当前版本：v0.6.1（协议正式命名 Tidal；原代号 AQ）
+当前版本：v0.7.0（协议正式命名 Tidal；原代号 AQ）
+- v0.7.0：quic-go 换成 dae 用的 github.com/olicesx/quic-go@62d80bbebb5b（GSO、可替换拥塞控制），Go 1.24。移植 Hysteria app/v2.6.0 的 BBR 与 Brutal（MIT，tidal/internal/congestion，附 LICENSE-hysteria.md）。服务端 -cc 管下行、客户端 -cc 管上行：bbr（默认）| cubic | brutal:Mbps。不改线上格式。
+  本地 netem 对比（tunnel/netem_test.go，TIDAL_PERF=1；100 Mbit/s、RTT 120 ms、双向随机丢包、60 ms drop-tail 队列，下载 24 MB）：0% cubic 78.0 / bbr 61.3；1% cubic 1.6 / bbr 53.6；5% cubic 0.7 / bbr 48.6；10% cubic 0.4 / bbr 47.5 Mbit/s。
 - v0.6.1：smux 单流窗口 2MB→8MB、会话 16MB→32MB（165ms RTT 实测 TCP 通道 6.1→10.6–11.8 MB/s，等于该链路直连 TCP 上限）；两端加 -pprof 调试端口；测试里 :0 端口 TCP 撞车时自动换端口重试。
 - 远程实测（沙箱→用户 VPS 91.132.145.196，Debian 12，1 vCPU/960MB，RTT≈165ms，VPS 直连下载 93 MB/s，沙箱直连 VPS TCP 10.9 MB/s）：QUIC 下载 19–23 MB/s（服务端约 35% 单核），TCP 通道 6.1 MB/s（v0.6.1 客户端 10.6–11.8），上传 QUIC 11.1 MB/s / TCP 5.0 MB/s；HTTPS 小请求首字节约 0.52s；DNS over SOCKS UDP 500/2000 次全部应答，中位 RTT 168–179ms（FEC 关/30%/自适应差别不大，链路无丢包）；服务端 RSS 25.9 MB。
 - 泄漏压测（本地，32 并发 300s：5.59 万次短连接、1.02 万次中途断开的 10MB 下载、3099 次完整 10MB 下载、3.28 万次 UDP 关联，QUIC+TCP 两个客户端同时）：goroutine 负载中稳定在服务端 107–119、QUIC 客户端 82–106；停止后 15s 回到 19/10/8 并在 120s 内保持不变（基线 9/4/4，多出的是常驻连接本身）；HeapInuse 3–5 MB；RSS 峰值 23 MB、空闲 17 MB 不增长。TCP 错误 0，UDP 关联 41 次（0.12%）回包不足 18/20（本机回环突发丢包）。脚本见 test/soak/（soak.py、run.sh），可照此复跑。
@@ -19,7 +21,7 @@ v0.3（线上格式与 v0.2 兼容；只是服务端行为和客户端指纹变�
 
 ## 现状 (v0.1, 2026-12-30)
 - 协议规范：`DESIGN.md`（以它为准，改协议先改文档）。
-- 语言/依赖：Go 1.23，`github.com/quic-go/quic-go v0.48.2`，`github.com/xtaci/smux v1.5.24`，`github.com/refraction-networking/utls v1.6.7`，无 cgo。
+- 语言/依赖：Go 1.24，`github.com/olicesx/quic-go`（dae 的 fork），`github.com/xtaci/smux v1.5.24`，`github.com/refraction-networking/utls v1.6.7`，无 cgo。
 - 全部测试通过：`go test ./...`
   - fec：GF(2^8) 正确性；2000 组随机 k/r/丢失模式全部恢复；2 万块含修复包丢失，MDS 100% 解码；编码约 227 MB/s (arm64, 单核)。
   - proto：地址、认证(正确/重放/错密码/过期)、帧+padding 往返、5000B 分片重组、10% 丢包下交付率 89.4% → 99.0%。

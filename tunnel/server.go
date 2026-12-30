@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/quic-go/quic-go"
+	"github.com/olicesx/quic-go"
 	"github.com/xtaci/smux"
 
 	"tidal/proto"
@@ -32,7 +32,10 @@ type ServerConfig struct {
 	MaxAssoc  int           // max concurrent UDP associations per connection (default 64)
 	UDPIdle   time.Duration // close a UDP association after this long without traffic (default 2m)
 	Loss      *LossHook     // tests
-	Logf      func(string, ...any)
+	// CC is the congestion control for what the server sends (downloads):
+	// bbr (default), cubic, or brutal:MBPS (fixed send rate in Mbit/s).
+	CC   string
+	Logf func(string, ...any)
 }
 
 type Server struct {
@@ -53,6 +56,9 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 	if cfg.Logf == nil {
 		cfg.Logf = log.Printf
+	}
+	if err := checkCC(cfg.CC); err != nil {
+		return nil, err
 	}
 	if cfg.MaxAssoc == 0 {
 		cfg.MaxAssoc = 64
@@ -181,6 +187,7 @@ func (t *assocTable) get(id uint32) *proto.UDPSession {
 }
 
 func (s *Server) handleConn(c quic.Connection) {
+	applyCC(c, s.cfg.CC)
 	ctx, cancel := context.WithTimeout(c.Context(), authTimeout)
 	st, err := c.AcceptStream(ctx)
 	cancel()

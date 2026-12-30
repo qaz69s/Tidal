@@ -41,6 +41,7 @@ func main() {
 	acmeStaging := flag.Bool("acme-staging", false, "use the Let's Encrypt staging CA (testing)")
 	dataDir := flag.String("data-dir", ".", "directory for certificates (ACME cache, self-signed cert)")
 	padding := flag.String("padding", "", "padding scheme file (anytls syntax); pushed to clients; empty = default")
+	cc := flag.String("cc", "bbr", "congestion control for downloads: bbr | cubic | brutal:MBPS (fixed rate, e.g. brutal:500)")
 	maxdg := flag.Int("maxdg", tunnel.DefaultMaxDG, "max QUIC datagram size")
 	showVer := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
@@ -106,7 +107,7 @@ func main() {
 		ps = string(b)
 	}
 	s, err := tunnel.NewServer(tunnel.ServerConfig{Listen: *listen, ListenTCP: *listenTCP, Fallback: *fallback, UDPIdle: *udpIdle, MaxAssoc: *maxAssoc, Password: *password,
-		TLS: tc, Padding: ps, MaxDG: *maxdg})
+		TLS: tc, Padding: ps, MaxDG: *maxdg, CC: *cc})
 	if err != nil {
 		log.Fatal(err)
 	}

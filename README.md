@@ -54,7 +54,7 @@ tidal-server -listen :443 -password PW -selfsigned tidal.local      # 日志里�
 ## 构建
 
 ```bash
-go build ./cmd/...      # Go 1.23+，无 cgo
+go build ./cmd/...      # Go 1.24+，无 cgo
 go test ./...
 ```
 

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/quic-go/quic-go"
+	"github.com/olicesx/quic-go"
 	"github.com/xtaci/smux"
 
 	"tidal/proto"
