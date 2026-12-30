@@ -1,6 +1,8 @@
 # Tidal 交接文档（给后续开发者 / AI）
 
 当前版本：v0.8.0（协议正式命名 Tidal；原代号 AQ）
+- v0.8.1：模块路径改为 github.com/qaz69s/Tidal（可被引用）；ClientConfig 增加 ListenPacket / DialTCPConn 钩子（嵌入方提供带 mark 的 socket）；tunnel.ParseLink / Link.ClientConfig；TCPStream 有读写超时。
+- dae 原生支持：qaz69s/dae 分支 `tidal`（基于 `tsubasa` 分支，Go 1.27.5，公共的 olicesx/outbound），代码在 component/outbound/tidal（dialer.go、link.go、tidal_test.go、README.md），在 component/outbound/outbound.go 注册；CI `Build (tidal)` 两个架构构建成功（run 52660022282）。socket 走 dae 的 next dialer（MagicNetwork 的 mark），每个 mark 一个 tunnel.Client。main 分支依赖私有的 qaz69s/outbound，CI 本来就拉不到，所以 main 上的提交已回滚；qaz69s/outbound 的 main 上也留有一份同样的 protocol/tidal + dialer/tidal（f73e4af）。
 - v0.8.0：包级 FEC（pktfec 包），做在 quic-go 下面的 UDP socket 上，保护所有 QUIC 包（流也包括）。QUIC 包原样上线；每 K=32 个包或 3ms 发修复包（Cauchy RLNC，成员用 CRC-32C 标识），修复/清单/回报包伪装成 QUIC 短包头（01xxxxxx），AES-GCM 加密，带 8 字节 AES 标签快速识别。比例按对端回报的丢包率自适应：1.5×丢包+1 个百分点，上限 50%，无丢包时只发成员清单（用于测丢包）。协商：客户端先发回报，服务端收到才回报并开始发修复；旧客户端不受影响。客户端 -pkt-fec（默认开），服务端 -no-pkt-fec 关闭。开启时 QUIC 包长 1280、关闭 PMTUD，保证修复包 <1500。代价：服务端 socket 被包装后失去 GSO/recvmmsg（本机回环吞吐约降 1/3）。
   netem 对比（100 Mbit/s、120 ms、双向随机丢包，bbr → bbr+fec）：0% 58.0→56.1；1% 52.9→52.2；5% 41.3→49.0 Mbit/s，64KB 响应 p90 402→270 ms；10% 39.2→44.8 Mbit/s，p50 371→247 ms。单元测试 pktfec_test.go：固定 30% 时 1%/5% 丢包全部恢复，10% 剩 14/5000。
   真机实测（2026-12-30，沙箱→用户 VPS，RTT≈165ms，VPS 出口用 tc netem 对测试端口单向加丢包，下载 100MB，Mbit/s）：
