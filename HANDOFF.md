@@ -1,6 +1,8 @@
 # Tidal 交接文档（给后续开发者 / AI）
 
-当前版本：v0.8.0（协议正式命名 Tidal；原代号 AQ）
+当前版本：v0.9.0（协议正式命名 Tidal；原代号 AQ）
+- v0.9.0：版本握手 + 服务端下发客户端参数（DESIGN 6.12）。客户端在认证填充里带 TCH1 hello（版本、能力），服务端在回复填充里带 TSP1 params；新旧任意组合互通（本机实测 v0.8.1/v0.8.3 客户端 ↔ v0.9 服务端、v0.9 客户端 ↔ v0.8.1/v0.8.3 服务端，QUIC/TCP 均 200）。服务端新参数 -client-params "cc=brutal:100;fec.floor=0.5" 与 -fec-floor（默认 0.1）。默认什么都不下发，行为与 v0.8.3 相同。pktfec 加 Options.LossFloor、Conn.Tune/Options。v0.9 客户端（含 dae）以后的调优只需改服务端。
+- v0.8.3：fec 的 GF(2^8) 乘加改 SIMD（amd64 AVX2/SSSE3 PSHUFB，arm64 NEON TBL，x/sys/cpu 检测，noasm/其他架构纯 Go），结果逐字节一致。CI 测试在 x86 与 arm 两种 runner 上跑，并跑 noasm 与 386。
 - v0.8.1：模块路径改为 github.com/qaz69s/Tidal（可被引用）；ClientConfig 增加 ListenPacket / DialTCPConn 钩子（嵌入方提供带 mark 的 socket）；tunnel.ParseLink / Link.ClientConfig；TCPStream 有读写超时。
 - dae 原生支持：qaz69s/dae 分支 `tidal`（基于 `tsubasa` 分支，Go 1.27.5，公共的 olicesx/outbound），代码在 component/outbound/tidal（dialer.go、link.go、tidal_test.go、README.md），在 component/outbound/outbound.go 注册；CI `Build (tidal)` 两个架构构建成功（run 52660022282）。socket 走 dae 的 next dialer（MagicNetwork 的 mark），每个 mark 一个 tunnel.Client。main 分支依赖私有的 qaz69s/outbound，CI 本来就拉不到，所以 main 上的提交已回滚；qaz69s/outbound 的 main 上也留有一份同样的 protocol/tidal + dialer/tidal（f73e4af）。
 - v0.8.0：包级 FEC（pktfec 包），做在 quic-go 下面的 UDP socket 上，保护所有 QUIC 包（流也包括）。QUIC 包原样上线；每 K=32 个包或 3ms 发修复包（Cauchy RLNC，成员用 CRC-32C 标识），修复/清单/回报包伪装成 QUIC 短包头（01xxxxxx），AES-GCM 加密，带 8 字节 AES 标签快速识别。比例按对端回报的丢包率自适应：1.5×丢包+1 个百分点，上限 50%，无丢包时只发成员清单（用于测丢包）。协商：客户端先发回报，服务端收到才回报并开始发修复；旧客户端不受影响。客户端 -pkt-fec（默认开），服务端 -no-pkt-fec 关闭。开启时 QUIC 包长 1280、关闭 PMTUD，保证修复包 <1500。代价：服务端 socket 被包装后失去 GSO/recvmmsg（本机回环吞吐约降 1/3）。

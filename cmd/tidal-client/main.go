@@ -39,6 +39,9 @@ func main() {
 	pktFEC := flag.Bool("pkt-fec", true, "packet-level FEC under QUIC: rebuild lost QUIC packets instead of retransmitting (needs server v0.8+)")
 	maxdg := flag.Int("maxdg", tunnel.DefaultMaxDG, "max QUIC datagram size")
 	flag.Parse()
+	if strings.HasPrefix(version, "v") {
+		tunnel.Version = strings.TrimPrefix(version, "v")
+	}
 	startPprof()
 	if *showVer {
 		println("tidal-client", version)

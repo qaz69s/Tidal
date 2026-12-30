@@ -39,7 +39,13 @@ type ServerConfig struct {
 	// NoPktFEC turns off packet-level FEC under QUIC (on by default; used
 	// only with clients that ask for it).
 	NoPktFEC bool
-	Logf     func(string, ...any)
+	// FECLossFloor is the loss percentage at or below which the server sends
+	// no packet-FEC repairs (default 0.1).
+	FECLossFloor float64
+	// ClientParams is pushed to v0.9+ clients in every auth reply, so tuning
+	// can change without updating them; see params.go for the keys.
+	ClientParams string
+	Logf         func(string, ...any)
 }
 
 type Server struct {
@@ -51,6 +57,10 @@ type Server struct {
 	pfec   *pktfec.Conn
 	tln    net.Listener
 	nextID atomic.Uint32
+	params string // validated ClientParams pushed in every auth reply
+
+	verMu    sync.Mutex
+	versions map[string]int
 }
 
 func NewServer(cfg ServerConfig) (*Server, error) {
@@ -66,6 +76,18 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if err := checkCC(cfg.CC); err != nil {
 		return nil, err
 	}
+	var params string
+	if cfg.ClientParams != "" {
+		if _, err := parseClientParams(cfg.ClientParams, true); err != nil {
+			return nil, err
+		}
+		pp, _ := proto.ParseParams(cfg.ClientParams)
+		params = pp.String()
+	}
+	if cfg.FECLossFloor < 0 || cfg.FECLossFloor > 50 {
+		return nil, errors.New("tidal: fec loss floor must be 0..50 (percent)")
+	}
+
 	if cfg.MaxAssoc == 0 {
 		cfg.MaxAssoc = 64
 	}
@@ -82,7 +104,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	t := cfg.TLS.Clone()
 	t.MinVersion = tls.VersionTLS13
 	cfg.TLS = t
-	return &Server{cfg: cfg, scheme: ps, rc: proto.NewReplayCache()}, nil
+	return &Server{cfg: cfg, scheme: ps, rc: proto.NewReplayCache(), params: params}, nil
 }
 
 func (s *Server) Addr() net.Addr { return s.ln.Addr() }
@@ -120,7 +142,7 @@ func (s *Server) listenOnce() error {
 	}
 	var pc net.PacketConn = uc
 	if !s.cfg.NoPktFEC {
-		s.pfec = pktfec.New(uc, s.cfg.Password, pktfec.Options{})
+		s.pfec = pktfec.New(uc, s.cfg.Password, pktfec.Options{LossFloor: s.cfg.FECLossFloor / 100})
 		pc = s.pfec.PacketConn()
 	}
 	tr := &quic.Transport{Conn: pc}
@@ -229,14 +251,16 @@ func (s *Server) handleConn(c quic.Connection) {
 		return
 	}
 	st.SetReadDeadline(time.Now().Add(authTimeout))
-	if err := proto.VerifyAuth(st, s.cfg.Password, time.Now(), s.rc); err != nil {
+	hello, err := proto.VerifyAuthHello(st, s.cfg.Password, time.Now(), s.rc)
+	if err != nil {
 		s.cfg.Logf("tidal: quic auth from %s failed: %v", c.RemoteAddr(), err)
 		s.authFailDelay()
 		c.CloseWithError(ErrCodeNoError, "")
 		return
 	}
+	s.noteHello(hello)
 	st.SetReadDeadline(time.Time{})
-	st.Write(proto.AppendSchemePush([]byte{StatusOK}, s.scheme, headerPadMin, headerPadMax))
+	st.Write(proto.AppendPush([]byte{StatusOK}, s.scheme, s.params, headerPadMin, headerPadMax))
 	st.Close()
 
 	at := &assocTable{m: map[uint32]*proto.UDPSession{}}
@@ -281,6 +305,7 @@ func (s *Server) handleTLS(c net.Conn) {
 	// always 0x00. Anything else (an HTTP request, a probe) goes straight to the
 	// fallback without waiting for 56 bytes that may never come.
 	var first [1]byte
+	var hello string
 	err := func() error {
 		if _, err := io.ReadFull(rec, first[:]); err != nil {
 			return err
@@ -288,7 +313,9 @@ func (s *Server) handleTLS(c net.Conn) {
 		if first[0] != 0 {
 			return errors.New("not an Tidal client")
 		}
-		return proto.VerifyAuth(io.MultiReader(bytes.NewReader(first[:]), rec), s.cfg.Password, time.Now(), s.rc)
+		var err error
+		hello, err = proto.VerifyAuthHello(io.MultiReader(bytes.NewReader(first[:]), rec), s.cfg.Password, time.Now(), s.rc)
+		return err
 	}()
 	if err != nil {
 		s.cfg.Logf("tidal: tcp auth from %s failed: %v", c.RemoteAddr(), err)
@@ -300,7 +327,8 @@ func (s *Server) handleTLS(c net.Conn) {
 		return
 	}
 	rec.on, rec.buf = false, nil
-	if _, err := c.Write(proto.AppendSchemePush([]byte{StatusOK}, s.scheme, headerPadMin, headerPadMax)); err != nil {
+	s.noteHello(hello)
+	if _, err := c.Write(proto.AppendPush([]byte{StatusOK}, s.scheme, s.params, headerPadMin, headerPadMax)); err != nil {
 		return
 	}
 	c.SetDeadline(time.Time{})

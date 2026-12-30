@@ -72,7 +72,23 @@ type Options struct {
 	MinPct    int           // default 0
 	MaxPct    int           // default 50
 	Fixed     bool          // keep StartPct, ignore reports
+	// LossFloor: a reported loss rate at or below this sends no repairs
+	// (manifests only), whatever MinPct says. Default 0.001 (0.1%).
+	LossFloor float64
 }
+
+// Tuning changes a live Conn. Negative (or zero for durations) fields are
+// left as they are.
+type Tuning struct {
+	K         int
+	Flush     time.Duration
+	MinPct    int
+	MaxPct    int
+	LossFloor float64 // < 0: unchanged
+}
+
+// NoTuning leaves everything unchanged; set the fields to change.
+func NoTuning() Tuning { return Tuning{K: -1, MinPct: -1, MaxPct: -1, LossFloor: -1} }
 
 // Stats are counters for tests and logs.
 type Stats struct {
@@ -162,6 +178,9 @@ func New(pc net.PacketConn, password string, opt Options) *Conn {
 	if opt.MaxPct <= 0 {
 		opt.MaxPct = 50
 	}
+	if opt.LossFloor <= 0 {
+		opt.LossFloor = defaultLossFloor
+	}
 	k := sha256.Sum256([]byte("tidal-pktfec-v1\x00" + password))
 	blk, _ := aes.NewCipher(k[:16])
 	aead, _ := cipher.NewGCM(blk)
@@ -170,6 +189,40 @@ func New(pc net.PacketConn, password string, opt Options) *Conn {
 	c := &Conn{pc: pc, opt: opt, aead: aead, tagb: tagb, peers: map[netip.AddrPort]*peer{}, now: time.Now(), closed: make(chan struct{})}
 	go c.loop()
 	return c
+}
+
+const defaultLossFloor = 0.001
+
+// Tune applies t to the connection and re-derives each peer's repair ratio.
+func (c *Conn) Tune(t Tuning) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t.K > 0 {
+		c.opt.K = min(t.K, 64)
+	}
+	if t.Flush > 0 {
+		c.opt.Flush = t.Flush
+	}
+	if t.MinPct >= 0 {
+		c.opt.MinPct = min(t.MinPct, 100)
+	}
+	if t.MaxPct > 0 {
+		c.opt.MaxPct = min(t.MaxPct, 100)
+	}
+	if c.opt.MinPct > c.opt.MaxPct {
+		c.opt.MinPct = c.opt.MaxPct
+	}
+	if t.LossFloor >= 0 {
+		c.opt.LossFloor = t.LossFloor
+	}
+	if c.opt.Fixed {
+		return
+	}
+	for _, p := range c.peers {
+		if p.lossSet {
+			p.pct = targetPct(p.loss, c.opt)
+		}
+	}
 }
 
 // Stats returns a snapshot of the counters.
@@ -421,7 +474,7 @@ func (c *Conn) handleCtrl(pl []byte, addr net.Addr) {
 			} else {
 				p.loss = (1-lossAlpha)*p.loss + lossAlpha*l
 			}
-			p.pct = targetPct(p.loss, c.opt.MinPct, c.opt.MaxPct)
+			p.pct = targetPct(p.loss, c.opt)
 		}
 		c.stats.Pct = p.pct
 		if !c.opt.Initiator && !p.reported {
@@ -494,17 +547,21 @@ func (c *Conn) handleCtrl(pl []byte, addr net.Addr) {
 
 // targetPct: QUIC still retransmits what FEC misses, so the aim is to
 // rebuild most losses, not all: 1.5x the loss plus one point, rounded up.
-// A clean path gets 0 (manifests only).
-func targetPct(loss float64, minPct, maxPct int) int {
-	pct := 0
-	if loss > 0.001 {
-		pct = int(loss*150+0.999) + 1
+// A path at or below LossFloor gets 0 (manifests only).
+func targetPct(loss float64, o Options) int {
+	floor := o.LossFloor
+	if floor <= 0 {
+		floor = defaultLossFloor
 	}
-	if pct < minPct {
-		pct = minPct
+	if loss <= floor {
+		return 0
 	}
-	if pct > maxPct {
-		pct = maxPct
+	pct := int(loss*150+0.999) + 1
+	if pct < o.MinPct {
+		pct = o.MinPct
+	}
+	if pct > o.MaxPct {
+		pct = o.MaxPct
 	}
 	return pct
 }
@@ -600,4 +657,11 @@ func addrKey(a net.Addr) netip.AddrPort {
 	}
 	ap, _ := netip.ParseAddrPort(a.String())
 	return ap
+}
+
+// Options returns the current options (after defaults and Tune).
+func (c *Conn) Options() Options {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.opt
 }

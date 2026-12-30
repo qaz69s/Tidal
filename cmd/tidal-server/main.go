@@ -43,6 +43,8 @@ func main() {
 	padding := flag.String("padding", "", "padding scheme file (anytls syntax); pushed to clients; empty = default")
 	cc := flag.String("cc", "bbr", "congestion control for downloads: bbr | cubic | brutal:MBPS (fixed rate, e.g. brutal:500)")
 	noPktFEC := flag.Bool("no-pkt-fec", false, "disable packet-level FEC under QUIC (used only by clients that ask for it)")
+	fecFloor := flag.Float64("fec-floor", 0.1, "packet FEC: loss % at or below which the server sends no repairs")
+	clientParams := flag.String("client-params", "", "pushed to v0.9+ clients on connect, e.g. \"cc=brutal:100;fec.floor=0.5\" (keys: cc, fec.k, fec.flush, fec.min, fec.max, fec.floor)")
 	maxdg := flag.Int("maxdg", tunnel.DefaultMaxDG, "max QUIC datagram size")
 	showVer := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
@@ -108,7 +110,8 @@ func main() {
 		ps = string(b)
 	}
 	s, err := tunnel.NewServer(tunnel.ServerConfig{Listen: *listen, ListenTCP: *listenTCP, Fallback: *fallback, UDPIdle: *udpIdle, MaxAssoc: *maxAssoc, Password: *password,
-		TLS: tc, Padding: ps, MaxDG: *maxdg, CC: *cc, NoPktFEC: *noPktFEC})
+		TLS: tc, Padding: ps, MaxDG: *maxdg, CC: *cc, NoPktFEC: *noPktFEC,
+		FECLossFloor: *fecFloor, ClientParams: *clientParams})
 	if err != nil {
 		log.Fatal(err)
 	}

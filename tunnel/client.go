@@ -66,12 +66,14 @@ type Client struct {
 	qtls   *tls.Config
 	ttls   *tls.Config
 
-	mu        sync.Mutex
-	conn      tconn
-	quicAfter time.Time // auto mode: don't try QUIC before this time
-	probing   bool      // a background QUIC re-probe loop is running
-	closed    bool
-	pfec      atomic.Pointer[pktfec.Conn] // the current connection's packet FEC, if on
+	mu         sync.Mutex
+	conn       tconn
+	quicAfter  time.Time // auto mode: don't try QUIC before this time
+	probing    bool      // a background QUIC re-probe loop is running
+	closed     bool
+	pfec       atomic.Pointer[pktfec.Conn]  // the current connection's packet FEC, if on
+	pushed     atomic.Pointer[clientParams] // params from the server's last auth reply
+	pushedText atomic.Pointer[string]
 }
 
 // PktFECStats returns the packet-FEC counters of the current QUIC connection.
@@ -234,16 +236,25 @@ func (c *Client) getConn(ctx context.Context) (tconn, error) {
 }
 
 func (c *Client) authOn(rw io.ReadWriter) error {
-	if _, err := rw.Write(proto.BuildAuth(c.cfg.Password, time.Now(), headerPadMin, headerPadMax)); err != nil {
+	if _, err := rw.Write(proto.BuildAuthHello(c.cfg.Password, time.Now(), headerPadMin, headerPadMax, clientHello())); err != nil {
 		return err
 	}
 	var status [1]byte
 	if _, err := io.ReadFull(rw, status[:]); err != nil || status[0] != StatusOK {
 		return errAuthFailed
 	}
-	ps, err := proto.ReadPadScheme(rw)
+	ps, params, err := proto.ReadPush(rw)
 	if err != nil {
 		return err
+	}
+	if old := c.PushedParams(); params != old {
+		if cp, err := parseClientParams(params, false); err == nil {
+			c.pushed.Store(cp)
+			c.pushedText.Store(&params)
+			if params != "" {
+				c.cfg.Logf("tidal: client params from server: %s", params)
+			}
+		}
 	}
 	if ps != nil && (c.scheme.Load() == nil || ps.Text() != c.scheme.Load().Text()) {
 		c.scheme.Store(ps)
@@ -257,6 +268,7 @@ func (c *Client) PaddingScheme() *proto.PaddingScheme { return c.scheme.Load() }
 
 func (c *Client) dialQUIC(ctx context.Context) (tconn, error) {
 	var qc quic.Connection
+	var pf *pktfec.Conn
 	var err error
 	if c.cfg.testPacketConn != nil || c.cfg.PktFEC || c.cfg.ListenPacket != nil {
 		var ra net.Addr
@@ -273,7 +285,10 @@ func (c *Client) dialQUIC(ctx context.Context) (tconn, error) {
 			return nil, err
 		}
 		if c.cfg.PktFEC {
-			pf := pktfec.New(pc, c.cfg.Password, pktfec.Options{Initiator: true})
+			pf = pktfec.New(pc, c.cfg.Password, pktfec.Options{Initiator: true})
+			if cp := c.pushed.Load(); cp != nil {
+				pf.Tune(cp.tune) // last known server params, until this auth refreshes them
+			}
 			c.pfec.Store(pf)
 			pc = pf.PacketConn()
 		}
@@ -307,6 +322,7 @@ func (c *Client) dialQUIC(ctx context.Context) (tconn, error) {
 		return nil, err
 	}
 	st.Close()
+	c.applyPushed(qc, pf)
 	cc := &clientConn{Connection: qc, at: &assocTable{m: map[uint32]*proto.UDPSession{}}}
 	go dgPump(qc, func(dg []byte) {
 		if id, ok := proto.PeekAssocID(dg); ok {

@@ -95,6 +95,14 @@ func (c *ReplayCache) check(n [16]byte, now time.Time) bool {
 
 // VerifyAuth reads and verifies an AuthReq from r.
 func VerifyAuth(r io.Reader, password string, now time.Time, rc *ReplayCache) error {
+	if err := verifyFixed(r, password, now, rc); err != nil {
+		return err
+	}
+	return SkipPad(r)
+}
+
+// verifyFixed reads and checks the fixed part (ts | nonce | mac).
+func verifyFixed(r io.Reader, password string, now time.Time, rc *ReplayCache) error {
 	var b [authFixedLen]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {
 		return err
@@ -111,5 +119,5 @@ func VerifyAuth(r io.Reader, password string, now time.Time, rc *ReplayCache) er
 	if rc != nil && !rc.check([16]byte(b[8:24]), now) {
 		return ErrAuthReplay
 	}
-	return SkipPad(r)
+	return nil
 }

@@ -97,3 +97,48 @@ func TestRecover(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetPctFloor(t *testing.T) {
+	o := Options{MinPct: 2, MaxPct: 50, LossFloor: 0.005}
+	for _, c := range []struct {
+		loss float64
+		want int
+	}{{0, 0}, {0.004, 0}, {0.005, 0}, {0.006, 2}, {0.01, 3}, {0.05, 9}, {0.9, 50}} {
+		if got := targetPct(c.loss, o); got != c.want {
+			t.Errorf("loss %v: %d, want %d", c.loss, got, c.want)
+		}
+	}
+	// defaults keep the v0.8 behaviour
+	d := Options{MaxPct: 50}
+	for _, c := range []struct {
+		loss float64
+		want int
+	}{{0, 0}, {0.001, 0}, {0.0011, 2}, {0.01, 3}, {0.1, 16}} {
+		if got := targetPct(c.loss, d); got != c.want {
+			t.Errorf("default loss %v: %d, want %d", c.loss, got, c.want)
+		}
+	}
+}
+
+func TestTune(t *testing.T) {
+	a, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	c := New(a, "pw", Options{Initiator: true})
+	defer c.Close()
+	tu := NoTuning()
+	tu.K, tu.Flush, tu.MinPct, tu.MaxPct, tu.LossFloor = 16, 5*time.Millisecond, 4, 30, 0.005
+	c.Tune(tu)
+	o := c.Options()
+	if o.K != 16 || o.Flush != 5*time.Millisecond || o.MinPct != 4 || o.MaxPct != 30 || o.LossFloor != 0.005 {
+		t.Fatalf("%+v", o)
+	}
+	c.Tune(NoTuning())
+	if c.Options() != o {
+		t.Fatal("NoTuning changed options")
+	}
+	tu = NoTuning()
+	tu.K, tu.MinPct = 500, 90
+	c.Tune(tu)
+	if o := c.Options(); o.K != 64 || o.MinPct != o.MaxPct {
+		t.Fatalf("clamp: %+v", o)
+	}
+}
