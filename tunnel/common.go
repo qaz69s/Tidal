@@ -34,14 +34,24 @@ const (
 	headerPadMax   = 128
 )
 
-func quicConfig() *quic.Config {
+// quicConfig: with packet FEC, path MTU discovery stays off so a repair
+// packet (a QUIC packet plus ~110 bytes) still fits in 1500.
+func initialPacketSize(pktFEC bool) uint16 {
+	if pktFEC {
+		return 1280 // + repair header (<=172 bytes) + IP/UDP still under 1500
+	}
+	return 1350
+}
+
+func quicConfig(pktFEC bool) *quic.Config {
 	return &quic.Config{
-		EnableDatagrams:      true,
-		InitialPacketSize:    1350,
-		MaxIdleTimeout:       60 * time.Second,
-		KeepAlivePeriod:      15 * time.Second,
-		MaxIncomingStreams:   1 << 12,
-		HandshakeIdleTimeout: 10 * time.Second,
+		DisablePathMTUDiscovery: pktFEC,
+		EnableDatagrams:         true,
+		InitialPacketSize:       initialPacketSize(pktFEC),
+		MaxIdleTimeout:          60 * time.Second,
+		KeepAlivePeriod:         15 * time.Second,
+		MaxIncomingStreams:      1 << 12,
+		HandshakeIdleTimeout:    10 * time.Second,
 		// larger flow-control windows for high-BDP links
 		InitialStreamReceiveWindow:     2 << 20,
 		MaxStreamReceiveWindow:         16 << 20,

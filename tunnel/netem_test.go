@@ -6,6 +6,8 @@ import (
 	"math/rand"
 	"net"
 	"os"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -157,11 +159,14 @@ func TestCCOverLossyLink(t *testing.T) {
 	}
 	const size = 24 << 20
 	src := source(t, size)
-	for _, loss := range []float64{0, 0.01, 0.05, 0.10} {
+	src64 := source(t, 64<<10)
+	for _, loss := range perfLosses() {
 		line := fmt.Sprintf("loss %4.1f%% each way:", loss*100)
-		for _, cc := range []string{"cubic", "bbr"} {
+		for _, v := range ccVariants() {
+			cc, pf := strings.TrimSuffix(v, "+fec"), strings.HasSuffix(v, "+fec")
 			withOpts(t, func(c *ServerConfig) { c.CC = cc }, func(c *ClientConfig) {
 				c.CC = cc
+				c.PktFEC = pf
 				c.testPacketConn = func() net.PacketConn { return newNetem(60*time.Millisecond, loss, 100) }
 			})
 			e := setupMode(t, "s", "s", proto.DefaultFEC, ModeQUIC, false)
@@ -172,7 +177,25 @@ func TestCCOverLossyLink(t *testing.T) {
 			n, _ := io.Copy(io.Discard, c)
 			d := time.Since(start)
 			c.Close()
-			line += fmt.Sprintf("  %s %5.1f Mbit/s", cc, float64(n)*8/d.Seconds()/1e6)
+			// 64 kB responses, one after another, each on a new stream
+			var lat []time.Duration
+			for i := 0; i < 15; i++ {
+				t0 := time.Now()
+				c := socksConnect(t, e.socks.Addr().String(), src64, 1)
+				proto.ReadAddr(c)
+				c.SetReadDeadline(time.Now().Add(10 * time.Second))
+				io.Copy(io.Discard, c)
+				c.Close()
+				lat = append(lat, time.Since(t0))
+			}
+			sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+			line += fmt.Sprintf("  %s %5.1f Mbit/s 64k p50 %v p90 %v", v, float64(n)*8/d.Seconds()/1e6,
+				lat[len(lat)/2].Round(time.Millisecond), lat[len(lat)*9/10].Round(time.Millisecond))
+			if st, ok := e.cli.PktFECStats(); ok {
+				ss := e.srv.PktFECStats()
+				line += fmt.Sprintf(" (down: missed %d rebuilt %d badcrc %d expired %d, srv %d%%; up: missed %d rebuilt %d)",
+					st.Missed, st.Recovered, st.BadCRC, st.Expired, ss.Pct, ss.Missed, ss.Recovered)
+			}
 			if n < size {
 				line += fmt.Sprintf("(timeout after %d MB)", n>>20)
 			}
@@ -181,4 +204,19 @@ func TestCCOverLossyLink(t *testing.T) {
 		}
 		t.Log(line)
 	}
+}
+
+// ccVariants: TIDAL_PERF_CC=cubic,bbr,bbr+fec picks what to compare.
+func ccVariants() []string {
+	if v := os.Getenv("TIDAL_PERF_CC"); v != "" {
+		return strings.Split(v, ",")
+	}
+	return []string{"cubic", "bbr", "bbr+fec"}
+}
+
+func perfLosses() []float64 {
+	if os.Getenv("TIDAL_PERF_LOSS") == "5" {
+		return []float64{0.05}
+	}
+	return []float64{0, 0.01, 0.05, 0.10}
 }

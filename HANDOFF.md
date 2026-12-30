@@ -1,6 +1,9 @@
 # Tidal 交接文档（给后续开发者 / AI）
 
-当前版本：v0.7.0（协议正式命名 Tidal；原代号 AQ）
+当前版本：v0.8.0（协议正式命名 Tidal；原代号 AQ）
+- v0.8.0：包级 FEC（pktfec 包），做在 quic-go 下面的 UDP socket 上，保护所有 QUIC 包（流也包括）。QUIC 包原样上线；每 K=32 个包或 3ms 发修复包（Cauchy RLNC，成员用 CRC-32C 标识），修复/清单/回报包伪装成 QUIC 短包头（01xxxxxx），AES-GCM 加密，带 8 字节 AES 标签快速识别。比例按对端回报的丢包率自适应：1.5×丢包+1 个百分点，上限 50%，无丢包时只发成员清单（用于测丢包）。协商：客户端先发回报，服务端收到才回报并开始发修复；旧客户端不受影响。客户端 -pkt-fec（默认开），服务端 -no-pkt-fec 关闭。开启时 QUIC 包长 1280、关闭 PMTUD，保证修复包 <1500。代价：服务端 socket 被包装后失去 GSO/recvmmsg（本机回环吞吐约降 1/3）。
+  netem 对比（100 Mbit/s、120 ms、双向随机丢包，bbr → bbr+fec）：0% 58.0→56.1；1% 52.9→52.2；5% 41.3→49.0 Mbit/s，64KB 响应 p90 402→270 ms；10% 39.2→44.8 Mbit/s，p50 371→247 ms。单元测试 pktfec_test.go：固定 30% 时 1%/5% 丢包全部恢复，10% 剩 14/5000。
+  已知不足：netem 的 drop-tail 队列丢包是突发的，K=32 的块覆盖不了，下行"看见丢失"的包只恢复约 60–90%；可以考虑交织或更长的块。
 - v0.7.0：quic-go 换成 dae 用的 github.com/olicesx/quic-go@62d80bbebb5b（GSO、可替换拥塞控制），Go 1.24。移植 Hysteria app/v2.6.0 的 BBR 与 Brutal（MIT，tidal/internal/congestion，附 LICENSE-hysteria.md）。服务端 -cc 管下行、客户端 -cc 管上行：bbr（默认）| cubic | brutal:Mbps。不改线上格式。
   本地 netem 对比（tunnel/netem_test.go，TIDAL_PERF=1；100 Mbit/s、RTT 120 ms、双向随机丢包、60 ms drop-tail 队列，下载 24 MB）：0% cubic 78.0 / bbr 61.3；1% cubic 1.6 / bbr 53.6；5% cubic 0.7 / bbr 48.6；10% cubic 0.4 / bbr 47.5 Mbit/s。
 - v0.6.1：smux 单流窗口 2MB→8MB、会话 16MB→32MB（165ms RTT 实测 TCP 通道 6.1→10.6–11.8 MB/s，等于该链路直连 TCP 上限）；两端加 -pprof 调试端口；测试里 :0 端口 TCP 撞车时自动换端口重试。

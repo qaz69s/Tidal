@@ -10,6 +10,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"tidal/pktfec"
 	"time"
 
 	"github.com/olicesx/quic-go"
@@ -43,6 +44,10 @@ type ClientConfig struct {
 	// CC is the congestion control for what this client sends (uploads):
 	// bbr (default), cubic, or brutal:MBPS (fixed send rate in Mbit/s).
 	CC string
+	// PktFEC adds packet-level FEC under QUIC, so lost QUIC packets (streams
+	// included) are rebuilt instead of retransmitted. Needs a v0.8+ server;
+	// an older one ignores it.
+	PktFEC bool
 	// testPacketConn, when set, carries QUIC instead of a real UDP socket (tests).
 	testPacketConn func() net.PacketConn
 	Logf           func(string, ...any)
@@ -59,6 +64,15 @@ type Client struct {
 	quicAfter time.Time // auto mode: don't try QUIC before this time
 	probing   bool      // a background QUIC re-probe loop is running
 	closed    bool
+	pfec      atomic.Pointer[pktfec.Conn] // the current connection's packet FEC, if on
+}
+
+// PktFECStats returns the packet-FEC counters of the current QUIC connection.
+func (c *Client) PktFECStats() (pktfec.Stats, bool) {
+	if p := c.pfec.Load(); p != nil {
+		return p.Stats(), true
+	}
+	return pktfec.Stats{}, false
 }
 
 // tconn is one authenticated transport connection.
@@ -237,14 +251,36 @@ func (c *Client) PaddingScheme() *proto.PaddingScheme { return c.scheme.Load() }
 func (c *Client) dialQUIC(ctx context.Context) (tconn, error) {
 	var qc quic.Connection
 	var err error
-	if c.cfg.testPacketConn != nil {
+	if c.cfg.testPacketConn != nil || c.cfg.PktFEC {
 		ra, rerr := net.ResolveUDPAddr("udp", c.cfg.Server)
 		if rerr != nil {
 			return nil, rerr
 		}
-		qc, err = (&quic.Transport{Conn: c.cfg.testPacketConn()}).Dial(ctx, ra, c.qtls, quicConfig())
+		var pc net.PacketConn
+		if c.cfg.testPacketConn != nil {
+			pc = c.cfg.testPacketConn()
+		} else if pc, err = net.ListenUDP("udp", nil); err != nil {
+			return nil, err
+		}
+		if c.cfg.PktFEC {
+			pf := pktfec.New(pc, c.cfg.Password, pktfec.Options{Initiator: true})
+			c.pfec.Store(pf)
+			pc = pf
+		}
+		tr := &quic.Transport{Conn: pc}
+		qc, err = tr.Dial(ctx, ra, c.qtls, quicConfig(c.cfg.PktFEC))
+		if err != nil {
+			tr.Close()
+			pc.Close()
+			return nil, err
+		}
+		go func() {
+			<-qc.Context().Done()
+			tr.Close()
+			pc.Close()
+		}()
 	} else {
-		qc, err = quic.DialAddr(ctx, c.cfg.Server, c.qtls, quicConfig())
+		qc, err = quic.DialAddr(ctx, c.cfg.Server, c.qtls, quicConfig(false))
 	}
 	if err != nil {
 		return nil, err

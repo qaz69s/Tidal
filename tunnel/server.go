@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"tidal/pktfec"
 	"time"
 
 	"github.com/olicesx/quic-go"
@@ -34,8 +35,11 @@ type ServerConfig struct {
 	Loss      *LossHook     // tests
 	// CC is the congestion control for what the server sends (downloads):
 	// bbr (default), cubic, or brutal:MBPS (fixed send rate in Mbit/s).
-	CC   string
-	Logf func(string, ...any)
+	CC string
+	// NoPktFEC turns off packet-level FEC under QUIC (on by default; used
+	// only with clients that ask for it).
+	NoPktFEC bool
+	Logf     func(string, ...any)
 }
 
 type Server struct {
@@ -43,6 +47,8 @@ type Server struct {
 	scheme *proto.PaddingScheme
 	rc     *proto.ReplayCache
 	ln     *quic.Listener
+	udp    io.Closer // the UDP socket (or its packet-FEC wrapper)
+	pfec   *pktfec.Conn
 	tln    net.Listener
 	nextID atomic.Uint32
 }
@@ -104,11 +110,27 @@ func (s *Server) Listen() error {
 func (s *Server) listenOnce() error {
 	qt := s.cfg.TLS.Clone()
 	qt.NextProtos = []string{ALPN}
-	ln, err := quic.ListenAddr(s.cfg.Listen, qt, quicConfig())
+	ua, err := net.ResolveUDPAddr("udp", s.cfg.Listen)
 	if err != nil {
 		return err
 	}
+	uc, err := net.ListenUDP("udp", ua)
+	if err != nil {
+		return err
+	}
+	var pc net.PacketConn = uc
+	if !s.cfg.NoPktFEC {
+		s.pfec = pktfec.New(uc, s.cfg.Password, pktfec.Options{})
+		pc = s.pfec
+	}
+	tr := &quic.Transport{Conn: pc}
+	ln, err := tr.Listen(qt, quicConfig(!s.cfg.NoPktFEC))
+	if err != nil {
+		pc.Close()
+		return err
+	}
 	s.ln = ln
+	s.udp = pc
 	if s.cfg.ListenTCP != "-" {
 		addr := s.cfg.ListenTCP
 		if addr == s.cfg.Listen {
@@ -126,6 +148,7 @@ func (s *Server) listenOnce() error {
 		tln, err := tls.Listen("tcp", addr, tt)
 		if err != nil {
 			ln.Close()
+			pc.Close()
 			return err
 		}
 		s.tln = tln
@@ -154,11 +177,21 @@ func (s *Server) Serve() error {
 	}
 }
 
+// PktFECStats returns the server's packet-FEC counters.
+func (s *Server) PktFECStats() pktfec.Stats {
+	if s.pfec == nil {
+		return pktfec.Stats{}
+	}
+	return s.pfec.Stats()
+}
+
 func (s *Server) Close() error {
 	if s.tln != nil {
 		s.tln.Close()
 	}
-	return s.ln.Close()
+	err := s.ln.Close()
+	s.udp.Close()
+	return err
 }
 
 func (s *Server) authFailDelay() {

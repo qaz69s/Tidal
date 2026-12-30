@@ -162,6 +162,15 @@ TCP → TLS 1.3 (服务端只选 http/1.1；客户端用 uTLS 模拟 Chrome/Fire
 - `bbr`（默认）：按测得的瓶颈带宽和最小 RTT 发送，随机丢包不降速。`cubic`：quic-go 原生。`brutal:Mbps`：固定速率，按 ACK 率补偿丢包，适合已知带宽、丢包严重的线路，设太高会挤占他人。
 - 实现来自 Hysteria v2.6.0（MIT），需要可替换拥塞控制的 quic-go fork（olicesx/quic-go）。
 
+## 6.11 包级 FEC (v0.8，pktfec)
+- 位置：quic-go 的 UDP socket 之下（实现 net.PacketConn），所以 QUIC 的流、datagram、ACK 都受保护；丢的包在 QUIC 判定丢失前就被重建，不重传、不多等一个 RTT，BBR 也看不到丢包。
+- 线上：QUIC 包一字节不改。控制包 = `0x40|rand6` + nonce(12) + tag(8, AES_k2(nonce)[:8]) + AES-GCM(k1, nonce, 明文)；k1/k2 由密码派生（"tidal-pktfec-v1"）。明文类型：1 修复 `blockID(4) k(1) j(1) crc32c×k 符号`；2 清单（同头无符号）；3 回报 `expected(4) missing(4)`。
+- 符号 = 2 字节长度 + QUIC 包，按块内最长补零；Cauchy 系数沿用 fec 包（MDS）。
+- 接收方记住最近 1024 个/600ms 内的包（按 CRC 索引）；修复包到达时找出缺失成员，够数即解出，CRC 校验后交给 QUIC。
+- 自适应：接收方每 250ms 回报"块成员数 / 缺失数"，发送方 EWMA 后取 1.5×丢包+1%（0 丢包时 0，上限 50%）。
+- 协商：客户端（Initiator）先发回报；服务端只对发过回报的对端回报、发修复。旧版两端都不会收到额外的包。
+- 开启时 InitialPacketSize 1280、关闭 PMTUD：1280+2+7+128+37+28 < 1500。
+
 ## 7. 代码结构
 
 ```
