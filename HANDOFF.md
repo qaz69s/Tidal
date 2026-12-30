@@ -3,6 +3,12 @@
 当前版本：v0.8.0（协议正式命名 Tidal；原代号 AQ）
 - v0.8.0：包级 FEC（pktfec 包），做在 quic-go 下面的 UDP socket 上，保护所有 QUIC 包（流也包括）。QUIC 包原样上线；每 K=32 个包或 3ms 发修复包（Cauchy RLNC，成员用 CRC-32C 标识），修复/清单/回报包伪装成 QUIC 短包头（01xxxxxx），AES-GCM 加密，带 8 字节 AES 标签快速识别。比例按对端回报的丢包率自适应：1.5×丢包+1 个百分点，上限 50%，无丢包时只发成员清单（用于测丢包）。协商：客户端先发回报，服务端收到才回报并开始发修复；旧客户端不受影响。客户端 -pkt-fec（默认开），服务端 -no-pkt-fec 关闭。开启时 QUIC 包长 1280、关闭 PMTUD，保证修复包 <1500。代价：服务端 socket 被包装后失去 GSO/recvmmsg（本机回环吞吐约降 1/3）。
   netem 对比（100 Mbit/s、120 ms、双向随机丢包，bbr → bbr+fec）：0% 58.0→56.1；1% 52.9→52.2；5% 41.3→49.0 Mbit/s，64KB 响应 p90 402→270 ms；10% 39.2→44.8 Mbit/s，p50 371→247 ms。单元测试 pktfec_test.go：固定 30% 时 1%/5% 丢包全部恢复，10% 剩 14/5000。
+  真机实测（2026-12-30，沙箱→用户 VPS，RTT≈165ms，VPS 出口用 tc netem 对测试端口单向加丢包，下载 100MB，Mbit/s）：
+  0%：cubic 141.6 / cubic+fec 178.6 / bbr 161.4 / bbr+fec 153.8 / brutal:200 144.2 / brutal:200+fec 141.1
+  5%：cubic 2.3 / cubic+fec 4.9 / bbr 99.5 / bbr+fec 105.5 / brutal 99.1 / brutal+fec 114.5；HTTPS 小请求 p50 无 FEC ~700ms、有 FEC ~530ms
+  10%：cubic 0.3 / cubic+fec 0.5 / bbr 71.8 / bbr+fec 86.8 / brutal 79.6 / brutal+fec 98.7
+  netem（本地）brutal:95 / +fec：0% 92.9/92.9，1% 84.7/85.2，5% 73.6/77.2（64KB p90 487→248ms），10% 56.4/56.7（p50 367→247ms）。
+  测试脚本 /root/setloss.sh 在 VPS 上（setloss.sh 0 恢复 fq）。VPS 上还跑着用户自己的 tsubasa-tun。
   已知不足：netem 的 drop-tail 队列丢包是突发的，K=32 的块覆盖不了，下行"看见丢失"的包只恢复约 60–90%；可以考虑交织或更长的块。
 - v0.7.0：quic-go 换成 dae 用的 github.com/olicesx/quic-go@62d80bbebb5b（GSO、可替换拥塞控制），Go 1.24。移植 Hysteria app/v2.6.0 的 BBR 与 Brutal（MIT，tidal/internal/congestion，附 LICENSE-hysteria.md）。服务端 -cc 管下行、客户端 -cc 管上行：bbr（默认）| cubic | brutal:Mbps。不改线上格式。
   本地 netem 对比（tunnel/netem_test.go，TIDAL_PERF=1；100 Mbit/s、RTT 120 ms、双向随机丢包、60 ms drop-tail 队列，下载 24 MB）：0% cubic 78.0 / bbr 61.3；1% cubic 1.6 / bbr 53.6；5% cubic 0.7 / bbr 48.6；10% cubic 0.4 / bbr 47.5 Mbit/s。
