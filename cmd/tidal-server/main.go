@@ -44,6 +44,7 @@ func main() {
 	maxdg := flag.Int("maxdg", tunnel.DefaultMaxDG, "max QUIC datagram size")
 	showVer := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+	startPprof()
 	if *showVer {
 		println("tidal-server", version)
 		return

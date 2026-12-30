@@ -56,6 +56,7 @@ func main() {
 	padding := flag.String("padding", "", "initial padding scheme file (the server pushes its own on connect)")
 	maxdg := flag.Int("maxdg", tunnel.DefaultMaxDG, "max QUIC datagram size")
 	flag.Parse()
+	startPprof()
 	if *showVer {
 		println("tidal-client", version)
 		return

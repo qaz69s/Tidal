@@ -10,6 +10,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -83,6 +84,18 @@ func (s *Server) TCPAddr() net.Addr {
 }
 
 func (s *Server) Listen() error {
+	// With port 0 the TCP listener reuses QUIC's random port, which may
+	// already be taken on TCP: retry with a new random port.
+	var err error
+	for i := 0; i < 10; i++ {
+		if err = s.listenOnce(); err == nil || !strings.HasSuffix(s.cfg.Listen, ":0") {
+			return err
+		}
+	}
+	return err
+}
+
+func (s *Server) listenOnce() error {
 	qt := s.cfg.TLS.Clone()
 	qt.NextProtos = []string{ALPN}
 	ln, err := quic.ListenAddr(s.cfg.Listen, qt, quicConfig())

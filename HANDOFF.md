@@ -1,6 +1,9 @@
 # Tidal 交接文档（给后续开发者 / AI）
 
-当前版本：v0.6（协议正式命名 Tidal；原代号 AQ）
+当前版本：v0.6.1（协议正式命名 Tidal；原代号 AQ）
+- v0.6.1：smux 单流窗口 2MB→8MB、会话 16MB→32MB（165ms RTT 实测 TCP 通道 6.1→10.6–11.8 MB/s，等于该链路直连 TCP 上限）；两端加 -pprof 调试端口；测试里 :0 端口 TCP 撞车时自动换端口重试。
+- 远程实测（沙箱→用户 VPS 91.132.145.196，Debian 12，1 vCPU/960MB，RTT≈165ms，VPS 直连下载 93 MB/s，沙箱直连 VPS TCP 10.9 MB/s）：QUIC 下载 19–23 MB/s（服务端约 35% 单核），TCP 通道 6.1 MB/s（v0.6.1 客户端 10.6–11.8），上传 QUIC 11.1 MB/s / TCP 5.0 MB/s；HTTPS 小请求首字节约 0.52s；DNS over SOCKS UDP 500/2000 次全部应答，中位 RTT 168–179ms（FEC 关/30%/自适应差别不大，链路无丢包）；服务端 RSS 25.9 MB。
+- 泄漏压测（本地，32 并发 300s：5.59 万次短连接、1.02 万次中途断开的 10MB 下载、3099 次完整 10MB 下载、3.28 万次 UDP 关联，QUIC+TCP 两个客户端同时）：goroutine 负载中稳定在服务端 107–119、QUIC 客户端 82–106；停止后 15s 回到 19/10/8 并在 120s 内保持不变（基线 9/4/4，多出的是常驻连接本身）；HeapInuse 3–5 MB；RSS 峰值 23 MB、空闲 17 MB 不增长。TCP 错误 0，UDP 关联 41 次（0.12%）回包不足 18/20（本机回环突发丢包）。脚本见 test/soak/（soak.py、run.sh），可照此复跑。
 - 仓库：https://github.com/qaz69s/Tidal 。v0.6.0 Release 由 Actions 构建（test 任务在 ubuntu amd64 上跑 vet + 全部测试 + proto/fec -race，全部通过；10 个平台包 + SHA256SUMS）。
 - Release 二进制实测（linux-arm64，本机回环）：-version 输出 v0.6.0；SHA256 校验通过；tidal:// + pin 下载 200 MB：QUIC 269 MB/s、TCP 通道 675 MB/s；auto 模式 QUIC 端口不通时 4 秒后切 TCP，下载成功；UDP 500B×2000 QUIC/TCP 均 2000/2000，自适应 FEC 1200B×2000 全到，3000B 分片 500/500；错误密码被拒；curl 直连端口得到回落站点 200。
 - v0.6：内置 ACME（-acme，TLS-ALPN-01，已对 Let's Encrypt staging 实测到 CA 正确响应）、自签证书持久化 + pin、tidal:// 链接、-password-file、-version、一键安装脚本、GitHub Actions、图标 assets/。冒烟：pin 重启不变、QUIC/TCP 用 tidal:// + pin 取页 200、错误 pin 被拒。
