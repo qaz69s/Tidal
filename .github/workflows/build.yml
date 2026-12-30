@@ -12,15 +12,30 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24.x"
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test -count=1 ./...
       - run: go test -race -count=1 ./proto ./fec
+      - name: fec pure-Go path (noasm)
+        run: |
+          go vet -tags noasm ./fec
+          go test -count=1 -tags noasm -v -run 'MatchesGeneric|Nibble' ./fec
+      - name: fec pure-Go path (386)
+        if: runner.arch == 'X64'
+        run: GOARCH=386 go test -count=1 -v -run 'MatchesGeneric|Nibble' ./fec
+      - name: fec kernel benchmark
+        run: go test -run xxx -bench MulAddSlice -cpu 1 ./fec
 
   build:
     needs: test

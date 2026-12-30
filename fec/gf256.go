@@ -5,6 +5,11 @@ var (
 	expTab [512]byte
 	logTab [256]byte
 	mulTab [256][256]byte // mulTab[c][x] = c*x
+
+	// Split nibble tables for the SIMD kernels:
+	// c*x == mulTabLo[c][x&15] ^ mulTabHi[c][x>>4].
+	mulTabLo [256][16]byte
+	mulTabHi [256][16]byte
 )
 
 func init() {
@@ -25,6 +30,12 @@ func init() {
 			mulTab[c][x] = expTab[int(logTab[c])+int(logTab[x])]
 		}
 	}
+	for c := 0; c < 256; c++ {
+		for n := 0; n < 16; n++ {
+			mulTabLo[c][n] = mulTab[c][n]
+			mulTabHi[c][n] = mulTab[c][n<<4]
+		}
+	}
 }
 
 func gfMul(a, b byte) byte {
@@ -42,6 +53,10 @@ func gfInv(a byte) byte {
 }
 
 // mulAddSlice: dst[i] ^= c*src[i]  (len(dst) >= len(src))
+//
+// The bulk is handled by an architecture kernel (AVX2/SSSE3 PSHUFB on amd64,
+// NEON TBL on arm64) when available; the remainder uses the table code below.
+// Both paths produce byte-identical output.
 func mulAddSlice(dst, src []byte, c byte) {
 	if c == 0 {
 		return
@@ -51,6 +66,14 @@ func mulAddSlice(dst, src []byte, c byte) {
 		xorSlice(dst, src)
 		return
 	}
+	if n := mulAddSIMD(c, dst, src); n > 0 {
+		dst, src = dst[n:], src[n:]
+	}
+	mulAddGeneric(dst, src, c)
+}
+
+// mulAddGeneric is the portable dst[i] ^= c*src[i] (c >= 2, len(dst) == len(src)).
+func mulAddGeneric(dst, src []byte, c byte) {
 	t := &mulTab[c]
 	i := 0
 	for ; i+8 <= len(src); i += 8 {
@@ -70,10 +93,19 @@ func mulAddSlice(dst, src []byte, c byte) {
 	}
 }
 
+// mulSlice: dst[i] = c*dst[i]
 func mulSlice(dst []byte, c byte) {
 	if c == 1 {
 		return
 	}
+	if n := mulSIMD(c, dst); n > 0 {
+		dst = dst[n:]
+	}
+	mulGeneric(dst, c)
+}
+
+// mulGeneric is the portable dst[i] = c*dst[i].
+func mulGeneric(dst []byte, c byte) {
 	t := &mulTab[c]
 	for i, s := range dst {
 		dst[i] = t[s]

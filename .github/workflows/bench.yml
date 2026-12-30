@@ -1,0 +1,48 @@
+name: bench
+
+# A/B benchmark (manual, or push to bench/*): a base ref vs. the current commit, on amd64 and arm64.
+on:
+  push:
+    branches: ["bench/**"]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: base ref to compare against
+        default: v0.8.2
+
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+      - name: cpu
+        run: lscpu | grep -E 'Model name|Flags' | cut -c1-200 || true
+      - name: base
+        run: |
+          git worktree add /tmp/base "${{ inputs.base || 'v0.8.2' }}"
+          cp fec/bench_test.go /tmp/base/fec/bench_test.go
+          cd /tmp/base
+          go test -run xxx -bench 'MulAddSlice' -cpu 1 -count 3 ./fec | tee /tmp/base-fec.txt
+          go test -run xxx -bench PktFECThroughput -cpu 1 -benchtime 3s -count 5 ./tunnel | tee /tmp/base-tun.txt
+      - name: head
+        run: |
+          go test -run xxx -bench 'MulAddSlice' -cpu 1 -count 3 ./fec | tee /tmp/head-fec.txt
+          go test -run xxx -bench PktFECThroughput -cpu 1 -benchtime 3s -count 5 ./tunnel | tee /tmp/head-tun.txt
+      - name: summary
+        run: |
+          {
+            echo "## ${{ matrix.os }}"
+            echo '```'
+            echo "# base ${{ inputs.base || 'v0.8.2' }}"; grep ^Benchmark /tmp/base-fec.txt /tmp/base-tun.txt
+            echo "# head ${GITHUB_SHA::7}"; grep ^Benchmark /tmp/head-fec.txt /tmp/head-tun.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

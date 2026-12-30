@@ -2,6 +2,7 @@ package fec
 
 import (
 	"math/rand"
+	"strconv"
 	"testing"
 )
 
@@ -25,5 +26,24 @@ func BenchmarkDecode3of10(b *testing.B) {
 		if _, err := d.TryRecover(); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func benchMulAdd(b *testing.B, n int) {
+	rng := rand.New(rand.NewSource(1))
+	src := make([]byte, n)
+	dst := make([]byte, n)
+	rng.Read(src)
+	rng.Read(dst)
+	b.SetBytes(int64(n))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		mulAddSlice(dst, src, byte(i%254)+2)
+	}
+}
+
+func BenchmarkMulAddSlice(b *testing.B) {
+	for _, n := range []int{64, 1200, 1400, 8192} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) { benchMulAdd(b, n) })
 	}
 }
