@@ -275,7 +275,7 @@ func (c *Client) dialQUIC(ctx context.Context) (tconn, error) {
 		if c.cfg.PktFEC {
 			pf := pktfec.New(pc, c.cfg.Password, pktfec.Options{Initiator: true})
 			c.pfec.Store(pf)
-			pc = pf
+			pc = pf.PacketConn()
 		}
 		tr := &quic.Transport{Conn: pc, DisableAddrParsing: c.cfg.ListenPacket != nil}
 		qc, err = tr.Dial(ctx, ra, c.qtls, quicConfig(c.cfg.PktFEC))

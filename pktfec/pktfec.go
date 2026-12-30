@@ -33,6 +33,7 @@ import (
 	"hash/crc32"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -55,6 +56,7 @@ const (
 	peerIdle     = 2 * time.Minute
 	lossAlpha    = 0.3
 	repairPadMax = 1500
+	clockTick    = 20 * time.Millisecond
 )
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
@@ -90,7 +92,8 @@ type Conn struct {
 	tagb cipher.Block
 
 	mu      sync.Mutex
-	peers   map[string]*peer
+	peers   map[netip.AddrPort]*peer
+	now     time.Time  // coarse clock, ticked by loop; per-packet time.Now is avoided
 	pending []delivery // recovered packets waiting for ReadFrom
 	stats   Stats
 	closed  chan struct{}
@@ -164,7 +167,7 @@ func New(pc net.PacketConn, password string, opt Options) *Conn {
 	aead, _ := cipher.NewGCM(blk)
 	k2 := sha256.Sum256(append([]byte("tidal-pktfec-tag\x00"), k[:]...))
 	tagb, _ := aes.NewCipher(k2[:16])
-	c := &Conn{pc: pc, opt: opt, aead: aead, tagb: tagb, peers: map[string]*peer{}, closed: make(chan struct{})}
+	c := &Conn{pc: pc, opt: opt, aead: aead, tagb: tagb, peers: map[netip.AddrPort]*peer{}, now: time.Now(), closed: make(chan struct{})}
 	go c.loop()
 	return c
 }
@@ -177,7 +180,7 @@ func (c *Conn) Stats() Stats {
 }
 
 func (c *Conn) peerLocked(addr net.Addr, create bool) *peer {
-	key := addr.String()
+	key := addrKey(addr)
 	p := c.peers[key]
 	if p == nil && create {
 		p = &peer{addr: addr, pct: c.opt.StartPct, recent: map[uint32][]byte{}, blocks: map[uint32]*rblock{}}
@@ -233,11 +236,21 @@ func (c *Conn) WriteTo(b []byte, addr net.Addr) (int, error) {
 		return n, err
 	}
 	c.mu.Lock()
+	c.sentLocked(b, addr)
+	c.mu.Unlock()
+	return n, nil
+}
+
+// sentLocked accounts one QUIC packet that went out to addr.
+func (c *Conn) sentLocked(b []byte, addr net.Addr) {
 	p := c.peerLocked(addr, c.opt.Initiator)
-	if p != nil && c.opt.Initiator && !p.reported {
+	if p == nil {
+		return
+	}
+	if c.opt.Initiator && !p.reported {
 		c.sendReportLocked(p)
 	}
-	if p != nil && p.remote {
+	if p.remote {
 		if p.pct > 0 { // keep a copy only when repairs will be made
 			i := len(p.crcs)
 			if len(p.srcBuf) <= i {
@@ -263,11 +276,7 @@ func (c *Conn) WriteTo(b []byte, addr net.Addr) (int, error) {
 			}
 		}
 	}
-	if p != nil {
-		p.lastSeen = time.Now()
-	}
-	c.mu.Unlock()
-	return n, nil
+	p.lastSeen = c.now
 }
 
 // flushLocked closes the current block: repairs when the ratio is above 0,
@@ -317,6 +326,17 @@ func (c *Conn) flushLocked(p *peer) {
 	p.crcs = p.crcs[:0]
 }
 
+func (c *Conn) popPending() (delivery, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.pending) == 0 {
+		return delivery{}, false
+	}
+	d := c.pending[0]
+	c.pending = c.pending[1:]
+	return d, true
+}
+
 func (c *Conn) ReadFrom(b []byte) (int, net.Addr, error) {
 	for {
 		c.mu.Lock()
@@ -337,14 +357,19 @@ func (c *Conn) ReadFrom(b []byte) (int, net.Addr, error) {
 			continue
 		}
 		c.mu.Lock()
-		if p := c.peerLocked(addr, false); p != nil {
-			p.lastSeen = time.Now()
-			if p.remote {
-				c.rememberLocked(p, pkt)
-			}
-		}
+		c.receivedLocked(pkt, addr)
 		c.mu.Unlock()
 		return n, addr, nil
+	}
+}
+
+// receivedLocked accounts one QUIC packet that arrived from addr.
+func (c *Conn) receivedLocked(pkt []byte, addr net.Addr) {
+	if p := c.peerLocked(addr, false); p != nil {
+		p.lastSeen = c.now
+		if p.remote {
+			c.rememberLocked(p, pkt)
+		}
 	}
 }
 
@@ -357,7 +382,7 @@ func (c *Conn) rememberLocked(p *peer, pkt []byte) {
 		p.dropOldest()
 	}
 	pos := (p.ringHead + p.ringLen) % recentMax
-	p.ring[pos] = recentEntry{crc, time.Now()}
+	p.ring[pos] = recentEntry{crc, c.now}
 	p.ringLen++
 	if cap(p.slots[pos]) < 2+len(pkt) {
 		p.slots[pos] = make([]byte, 0, max(1500, 2+len(pkt)))
@@ -499,14 +524,22 @@ func (c *Conn) sendReportLocked(p *peer) {
 func (c *Conn) loop() {
 	t := time.NewTicker(reportEvery)
 	defer t.Stop()
+	clk := time.NewTicker(clockTick)
+	defer clk.Stop()
 	for {
 		select {
 		case <-c.closed:
 			return
+		case <-clk.C:
+			c.mu.Lock()
+			c.now = time.Now()
+			c.mu.Unlock()
+			continue
 		case <-t.C:
 		}
 		now := time.Now()
 		c.mu.Lock()
+		c.now = now
 		for key, p := range c.peers {
 			if now.Sub(p.lastSeen) > peerIdle {
 				if p.timer != nil {
@@ -556,4 +589,15 @@ func (c *Conn) SetWriteBuffer(n int) error {
 		return s.SetWriteBuffer(n)
 	}
 	return nil
+}
+
+// addrKey maps an address to a comparable key without allocating for UDP
+// addresses (the common case).
+func addrKey(a net.Addr) netip.AddrPort {
+	if ua, ok := a.(*net.UDPAddr); ok {
+		ap := ua.AddrPort()
+		return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+	}
+	ap, _ := netip.ParseAddrPort(a.String())
+	return ap
 }

@@ -81,3 +81,9 @@ func BenchmarkUDPThroughput(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkPktFECThroughput is QUIC with packet FEC on both ends.
+func BenchmarkPktFECThroughput(b *testing.B) {
+	withOpts(b, nil, func(c *ClientConfig) { c.PktFEC = true })
+	benchTCP(b, setupMode(b, "s", "s", proto.DefaultFEC, ModeQUIC, false))
+}

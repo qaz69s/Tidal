@@ -121,7 +121,7 @@ func (s *Server) listenOnce() error {
 	var pc net.PacketConn = uc
 	if !s.cfg.NoPktFEC {
 		s.pfec = pktfec.New(uc, s.cfg.Password, pktfec.Options{})
-		pc = s.pfec
+		pc = s.pfec.PacketConn()
 	}
 	tr := &quic.Transport{Conn: pc}
 	ln, err := tr.Listen(qt, quicConfig(!s.cfg.NoPktFEC))
