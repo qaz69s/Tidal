@@ -14,7 +14,7 @@ import (
 
 // Version is the Tidal version a client announces in its hello. Binaries set
 // it from their build version.
-var Version = "0.9.1"
+var Version = "0.9.2"
 
 // clientCaps lists what this client understands, announced in the hello so a
 // server can enable newer behaviour only for clients that support it.

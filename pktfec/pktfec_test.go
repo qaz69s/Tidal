@@ -142,3 +142,38 @@ func TestTune(t *testing.T) {
 		t.Fatalf("clamp: %+v", o)
 	}
 }
+
+// The repair ratio rising in the middle of a block must not index past the
+// copies kept so far (v0.8.2–v0.9.1 server panic: index out of range).
+func TestPctRisesMidBlock(t *testing.T) {
+	a, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	b, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	defer b.Close()
+	c := New(a, "pw", Options{})
+	defer c.Close()
+	pkt := make([]byte, 1200)
+	pkt[0] = 0xc0
+	c.mu.Lock()
+	p := c.peerLocked(b.LocalAddr(), true)
+	p.remote = true
+	for round := 0; round < 3; round++ {
+		p.pct = 0
+		for i := 0; i < 5; i++ {
+			c.sentLocked(pkt, b.LocalAddr())
+		}
+		p.pct = 30
+		for i := 0; i < 5; i++ {
+			c.sentLocked(pkt, b.LocalAddr())
+		}
+		c.flushLocked(p)
+		// a whole block at the new ratio gets repairs
+		for i := 0; i < 8; i++ {
+			c.sentLocked(pkt, b.LocalAddr())
+		}
+		if len(p.src) != len(p.crcs) {
+			t.Fatalf("src %d crcs %d", len(p.src), len(p.crcs))
+		}
+		c.flushLocked(p)
+	}
+	c.mu.Unlock()
+}

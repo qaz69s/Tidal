@@ -305,7 +305,10 @@ func (c *Conn) sentLocked(b []byte, addr net.Addr) {
 	}
 	if p.remote {
 		if p.pct > 0 { // keep a copy only when repairs will be made
-			i := len(p.crcs)
+			// Index by src, not crcs: the ratio can rise mid-block (a loss
+			// report or Tune), leaving src shorter than crcs. That block
+			// then goes out as a manifest (see flushLocked).
+			i := len(p.src)
 			if len(p.srcBuf) <= i {
 				p.srcBuf = append(p.srcBuf, make([]byte, 0, 1500))
 			}
