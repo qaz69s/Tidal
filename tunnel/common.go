@@ -15,7 +15,7 @@ import (
 	"github.com/olicesx/quic-go"
 	"github.com/xtaci/smux"
 
-	"tidal/proto"
+	"github.com/qaz69s/Tidal/proto"
 )
 
 const (
@@ -78,6 +78,8 @@ type stream interface {
 	Close() error      // full close
 	Abort()            // reset both directions
 	SetDeadline(time.Time) error
+	SetReadDeadline(time.Time) error
+	SetWriteDeadline(time.Time) error
 }
 
 type quicStream struct{ quic.Stream }

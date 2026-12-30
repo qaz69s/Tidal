@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"tidal/internal/congestion/common"
+	"github.com/qaz69s/Tidal/internal/congestion/common"
 
 	"github.com/olicesx/quic-go/congestion"
 )

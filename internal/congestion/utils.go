@@ -2,8 +2,8 @@ package congestion
 
 import (
 	"github.com/olicesx/quic-go"
-	"tidal/internal/congestion/bbr"
-	"tidal/internal/congestion/brutal"
+	"github.com/qaz69s/Tidal/internal/congestion/bbr"
+	"github.com/qaz69s/Tidal/internal/congestion/brutal"
 )
 
 func UseBBR(conn quic.Connection) {

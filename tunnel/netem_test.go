@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"tidal/proto"
+	"github.com/qaz69s/Tidal/proto"
 )
 
 // netemConn emulates a long lossy link on the client's UDP socket: each

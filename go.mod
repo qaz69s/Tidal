@@ -1,4 +1,4 @@
-module tidal
+module github.com/qaz69s/Tidal
 
 go 1.24
 

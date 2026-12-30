@@ -8,34 +8,15 @@ import (
 	"crypto/x509"
 	"flag"
 	"log"
-	"net/url"
 	"os"
 	"strings"
 	"time"
 
-	"tidal/proto"
-	"tidal/tunnel"
+	"github.com/qaz69s/Tidal/proto"
+	"github.com/qaz69s/Tidal/tunnel"
 )
 
 var version = "dev"
-
-// applyURI parses tidal://PASSWORD@HOST:PORT?sni=NAME&pin=HEX
-func applyURI(s string, server, password, sni, pin *string) error {
-	u, err := url.Parse(s)
-	if err != nil {
-		return err
-	}
-	*server = u.Host
-	*password = u.User.Username()
-	q := u.Query()
-	if v := q.Get("sni"); v != "" {
-		*sni = v
-	}
-	if v := q.Get("pin"); v != "" {
-		*pin = v
-	}
-	return nil
-}
 
 func main() {
 	server := flag.String("server", "", "server host:port (required)")
@@ -64,8 +45,16 @@ func main() {
 		return
 	}
 	if strings.HasPrefix(*server, "tidal://") {
-		if err := applyURI(*server, server, password, sni, pin); err != nil {
+		l, err := tunnel.ParseLink(*server)
+		if err != nil {
 			log.Fatal(err)
+		}
+		*server, *password = l.Server, l.Password
+		if l.SNI != "" {
+			*sni = l.SNI
+		}
+		if l.Pin != "" {
+			*pin = l.Pin
 		}
 	}
 	if *server == "" || *password == "" {

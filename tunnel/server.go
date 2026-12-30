@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
+	"github.com/qaz69s/Tidal/pktfec"
 	"io"
 	"log"
 	"math/rand/v2"
@@ -13,13 +14,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"tidal/pktfec"
 	"time"
 
 	"github.com/olicesx/quic-go"
 	"github.com/xtaci/smux"
 
-	"tidal/proto"
+	"github.com/qaz69s/Tidal/proto"
 )
 
 type ServerConfig struct {

@@ -5,19 +5,19 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
+	"github.com/qaz69s/Tidal/pktfec"
 	"io"
 	"log"
 	"net"
 	"sync"
 	"sync/atomic"
-	"tidal/pktfec"
 	"time"
 
 	"github.com/olicesx/quic-go"
 	utls "github.com/refraction-networking/utls"
 	"github.com/xtaci/smux"
 
-	"tidal/proto"
+	"github.com/qaz69s/Tidal/proto"
 )
 
 // Transport modes.
@@ -48,6 +48,13 @@ type ClientConfig struct {
 	// included) are rebuilt instead of retransmitted. Needs a v0.8+ server;
 	// an older one ignores it.
 	PktFEC bool
+	// ListenPacket, when set, supplies the UDP socket QUIC runs on and the
+	// server address to send to (for embedding: a socket with a firewall
+	// mark, or one carried by another proxy). The client closes it.
+	ListenPacket func(ctx context.Context) (net.PacketConn, net.Addr, error)
+	// DialTCPConn, when set, opens the raw TCP connection to the server for
+	// the TCP channel (TLS runs on top of it).
+	DialTCPConn func(ctx context.Context) (net.Conn, error)
 	// testPacketConn, when set, carries QUIC instead of a real UDP socket (tests).
 	testPacketConn func() net.PacketConn
 	Logf           func(string, ...any)
@@ -251,13 +258,16 @@ func (c *Client) PaddingScheme() *proto.PaddingScheme { return c.scheme.Load() }
 func (c *Client) dialQUIC(ctx context.Context) (tconn, error) {
 	var qc quic.Connection
 	var err error
-	if c.cfg.testPacketConn != nil || c.cfg.PktFEC {
-		ra, rerr := net.ResolveUDPAddr("udp", c.cfg.Server)
-		if rerr != nil {
-			return nil, rerr
-		}
+	if c.cfg.testPacketConn != nil || c.cfg.PktFEC || c.cfg.ListenPacket != nil {
+		var ra net.Addr
 		var pc net.PacketConn
-		if c.cfg.testPacketConn != nil {
+		if c.cfg.ListenPacket != nil {
+			if pc, ra, err = c.cfg.ListenPacket(ctx); err != nil {
+				return nil, err
+			}
+		} else if ra, err = net.ResolveUDPAddr("udp", c.cfg.Server); err != nil {
+			return nil, err
+		} else if c.cfg.testPacketConn != nil {
 			pc = c.cfg.testPacketConn()
 		} else if pc, err = net.ListenUDP("udp", nil); err != nil {
 			return nil, err
@@ -267,7 +277,7 @@ func (c *Client) dialQUIC(ctx context.Context) (tconn, error) {
 			c.pfec.Store(pf)
 			pc = pf
 		}
-		tr := &quic.Transport{Conn: pc}
+		tr := &quic.Transport{Conn: pc, DisableAddrParsing: c.cfg.ListenPacket != nil}
 		qc, err = tr.Dial(ctx, ra, c.qtls, quicConfig(c.cfg.PktFEC))
 		if err != nil {
 			tr.Close()
@@ -316,12 +326,23 @@ var helloIDs = map[string]utls.ClientHelloID{
 
 func (c *Client) dialTLS(ctx context.Context) (net.Conn, error) {
 	nd := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	if c.cfg.Fingerprint == "go" {
-		return (&tls.Dialer{Config: c.ttls, NetDialer: nd}).DialContext(ctx, "tcp", c.cfg.ServerTCP)
+	var raw net.Conn
+	var err error
+	if c.cfg.DialTCPConn != nil {
+		raw, err = c.cfg.DialTCPConn(ctx)
+	} else {
+		raw, err = nd.DialContext(ctx, "tcp", c.cfg.ServerTCP)
 	}
-	raw, err := nd.DialContext(ctx, "tcp", c.cfg.ServerTCP)
 	if err != nil {
 		return nil, err
+	}
+	if c.cfg.Fingerprint == "go" {
+		tc := tls.Client(raw, c.ttls)
+		if err := tc.HandshakeContext(ctx); err != nil {
+			raw.Close()
+			return nil, err
+		}
+		return tc, nil
 	}
 	uc := utls.UClient(raw, &utls.Config{
 		ServerName:            c.ttls.ServerName,
@@ -430,6 +451,10 @@ func (t *TCPStream) CloseWrite() error {
 	return t.st.CloseWrite()
 }
 func (t *TCPStream) Close() error { return t.st.Close() }
+
+func (t *TCPStream) SetDeadline(d time.Time) error      { return t.st.SetDeadline(d) }
+func (t *TCPStream) SetReadDeadline(d time.Time) error  { return t.st.SetReadDeadline(d) }
+func (t *TCPStream) SetWriteDeadline(d time.Time) error { return t.st.SetWriteDeadline(d) }
 
 // UDPAssoc is a client-side UDP association.
 type UDPAssoc struct {

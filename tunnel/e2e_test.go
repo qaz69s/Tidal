@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"tidal/proto"
+	"github.com/qaz69s/Tidal/proto"
 )
 
 func quiet(string, ...any) {}

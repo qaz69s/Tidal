@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"tidal/proto"
+	"github.com/qaz69s/Tidal/proto"
 )
 
 // SOCKS5 is a no-auth SOCKS5 inbound (CONNECT + UDP ASSOCIATE) feeding a Client.

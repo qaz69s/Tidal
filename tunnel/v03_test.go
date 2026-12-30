@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"tidal/proto"
+	"github.com/qaz69s/Tidal/proto"
 )
 
 // An unauthenticated TLS client (browser / active prober) must be served by the fallback site.

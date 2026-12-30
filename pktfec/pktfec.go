@@ -36,7 +36,7 @@ import (
 	"sync"
 	"time"
 
-	"tidal/fec"
+	"github.com/qaz69s/Tidal/fec"
 )
 
 const (

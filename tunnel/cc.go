@@ -7,7 +7,7 @@ import (
 
 	"github.com/olicesx/quic-go"
 
-	"tidal/internal/congestion"
+	"github.com/qaz69s/Tidal/internal/congestion"
 )
 
 // checkCC validates a congestion control setting: "" or bbr, cubic, brutal:MBPS.

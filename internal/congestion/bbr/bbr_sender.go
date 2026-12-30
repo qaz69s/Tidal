@@ -10,7 +10,7 @@ import (
 
 	"github.com/olicesx/quic-go/congestion"
 
-	"tidal/internal/congestion/common"
+	"github.com/qaz69s/Tidal/internal/congestion/common"
 )
 
 // BbrSender implements BBR congestion control algorithm.  BBR aims to estimate

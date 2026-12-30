@@ -20,7 +20,7 @@ import (
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 
-	"tidal/tunnel"
+	"github.com/qaz69s/Tidal/tunnel"
 )
 
 var version = "dev"

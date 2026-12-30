@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"tidal/proto"
+	"github.com/qaz69s/Tidal/proto"
 )
 
 func BenchmarkTCPThroughput(b *testing.B) {

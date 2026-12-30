@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"tidal/proto"
+	"github.com/qaz69s/Tidal/proto"
 )
 
 // TestPerfUDPRate: paced UDP through SOCKS5->Tidal->sink; reports delivery at several rates.
