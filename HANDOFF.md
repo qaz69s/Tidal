@@ -1,6 +1,7 @@
 # Tidal 交接文档（给后续开发者 / AI）
 
-当前版本：v0.9.0（协议正式命名 Tidal；原代号 AQ）
+当前版本：v0.9.1（协议正式命名 Tidal；原代号 AQ）
+- v0.9.1：客户端乐观 CONNECT：DialTCP 发出 StreamReq 后不等 StreamResp 就返回，首包数据紧跟请求发出，新连接少一个 RTT（本机 UDP 加 100ms RTT 中继实测首字节 206→104 ms）；目标拒绝时由第一次 Read 报错（SOCKS 侧表现为连接成功后立刻断开）。只改客户端，线上格式不变，旧服务端照常工作（实测 v0.8.1/v0.8.3 服务端）。ClientConfig.WaitConnect 恢复旧行为。UDP 关联仍等回复。
 - v0.9.0：版本握手 + 服务端下发客户端参数（DESIGN 6.12）。客户端在认证填充里带 TCH1 hello（版本、能力），服务端在回复填充里带 TSP1 params；新旧任意组合互通（本机实测 v0.8.1/v0.8.3 客户端 ↔ v0.9 服务端、v0.9 客户端 ↔ v0.8.1/v0.8.3 服务端，QUIC/TCP 均 200）。服务端新参数 -client-params "cc=brutal:100;fec.floor=0.5" 与 -fec-floor（默认 0.1）。默认什么都不下发，行为与 v0.8.3 相同。pktfec 加 Options.LossFloor、Conn.Tune/Options。v0.9 客户端（含 dae）以后的调优只需改服务端。
 - v0.8.3：fec 的 GF(2^8) 乘加改 SIMD（amd64 AVX2/SSSE3 PSHUFB，arm64 NEON TBL，x/sys/cpu 检测，noasm/其他架构纯 Go），结果逐字节一致。CI 测试在 x86 与 arm 两种 runner 上跑，并跑 noasm 与 386。
 - v0.8.1：模块路径改为 github.com/qaz69s/Tidal（可被引用）；ClientConfig 增加 ListenPacket / DialTCPConn 钩子（嵌入方提供带 mark 的 socket）；tunnel.ParseLink / Link.ClientConfig；TCPStream 有读写超时。

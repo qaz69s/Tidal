@@ -48,6 +48,8 @@ Addr       = atyp(1B) | addr | port(2B BE)    // SOCKS5 格式: 0x01 IPv4(4B) / 
 StreamResp = status(1B) | padLen(2B) | pad     // 0x00 成功, 0x01 失败
 ```
 
+v0.9.1 起客户端发完 StreamReq 不等 StreamResp，直接接着发数据帧（乐观连接，省一个 RTT）；服务端照旧先连目标、回 StreamResp，再读后面的帧，所以对任何版本服务端都成立。客户端在读第一个数据前消费 StreamResp，失败则整条流报错。UDP_ASSOC 仍等回复（需要关联 ID）。
+
 之后双向数据都用帧封装（为了能插入填充）：
 
 ```

@@ -48,6 +48,9 @@ type ClientConfig struct {
 	// included) are rebuilt instead of retransmitted. Needs a v0.8+ server;
 	// an older one ignores it.
 	PktFEC bool
+	// WaitConnect makes DialTCP wait until the server has connected to the
+	// target before returning (pre-v0.9.1 behaviour, one extra round trip).
+	WaitConnect bool
 	// ListenPacket, when set, supplies the UDP socket QUIC runs on and the
 	// server address to send to (for embedding: a socket with a firewall
 	// mark, or one carried by another proxy). The client closes it.
@@ -397,7 +400,10 @@ func (c *Client) dialTCP(ctx context.Context) (tconn, error) {
 	return &tcpConn{sess: sess}, nil
 }
 
-func (c *Client) openStream(ctx context.Context, cmd byte, addr proto.Addr, ext []byte) (tconn, stream, error) {
+// openStream sends a StreamReq. With lazy set it returns as soon as the
+// request is written and the caller reads the StreamResp itself (see
+// statusReader); otherwise it waits for the response.
+func (c *Client) openStream(ctx context.Context, cmd byte, addr proto.Addr, ext []byte, lazy ...bool) (tconn, stream, error) {
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		cc, err := c.getConn(ctx)
@@ -420,6 +426,10 @@ func (c *Client) openStream(ctx context.Context, cmd byte, addr proto.Addr, ext 
 			lastErr = err
 			st.Abort()
 			continue
+		}
+		if len(lazy) > 0 && lazy[0] {
+			st.SetDeadline(time.Time{})
+			return cc, st, nil
 		}
 		var status [1]byte
 		if _, err := io.ReadFull(st, status[:]); err != nil {
@@ -450,12 +460,53 @@ type TCPStream struct {
 }
 
 // DialTCP opens a proxied TCP connection.
+//
+// By default it does not wait for the server to reach the target: it returns
+// once the request is sent, so the first data goes out with it and a new
+// connection costs one round trip less. A refused target then shows up as an
+// error from the first Read. Servers of every version accept this, since
+// they read the request, answer, and only then read the data behind it.
+// ClientConfig.WaitConnect restores the old wait.
 func (c *Client) DialTCP(ctx context.Context, addr proto.Addr) (*TCPStream, error) {
-	_, st, err := c.openStream(ctx, CmdConnect, addr, nil)
+	lazy := !c.cfg.WaitConnect
+	_, st, err := c.openStream(ctx, CmdConnect, addr, nil, lazy)
 	if err != nil {
 		return nil, err
 	}
-	return &TCPStream{st: st, r: &proto.FrameReader{R: st}, w: &proto.FrameWriter{W: st, Scheme: c.scheme.Load()}}, nil
+	var r io.Reader = st
+	if lazy {
+		r = &statusReader{st: st, addr: addr}
+	}
+	return &TCPStream{st: st, r: &proto.FrameReader{R: r}, w: &proto.FrameWriter{W: st, Scheme: c.scheme.Load()}}, nil
+}
+
+// statusReader consumes the StreamResp before the first byte of data.
+type statusReader struct {
+	st   stream
+	addr proto.Addr
+	done bool
+	err  error
+}
+
+func (r *statusReader) Read(p []byte) (int, error) {
+	if !r.done {
+		r.done = true
+		var status [1]byte
+		if _, err := io.ReadFull(r.st, status[:]); err != nil {
+			r.err = err
+		} else if err := proto.SkipPad(r.st); err != nil {
+			r.err = err
+		} else if status[0] != StatusOK {
+			r.err = errors.New("tidal: remote refused " + r.addr.String())
+		}
+		if r.err != nil {
+			r.st.Abort()
+		}
+	}
+	if r.err != nil {
+		return 0, r.err
+	}
+	return r.st.Read(p)
 }
 
 func (t *TCPStream) Read(p []byte) (int, error)  { return t.r.Read(p) }
